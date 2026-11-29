@@ -42,7 +42,81 @@ export class Hud {
     challenges: $('challenges'),
     streak: $('streak'),
     badge: $('badge'),
+    me: $('me'),
+    tasks: $('tasks-btn'),
+    tasksCount: $('tasks-count'),
+    drawer: $('drawer'),
   };
+  private lastTips = '';
+  private tasksDone = 0;
+  private tasksTotal = 0;
+  private quests = 0;
+
+  constructor() {
+    this.el.tasks.addEventListener('click', () => this.toggleDrawer());
+  }
+
+  toggleDrawer(open?: boolean) {
+    this.el.drawer.classList.toggle('open', open);
+  }
+
+  /** flash the drawer open for a few seconds (new quest step, challenge done) */
+  peekDrawer(ms = 3500) {
+    if (this.el.drawer.classList.contains('open')) return;
+    this.el.drawer.classList.add('open');
+    window.setTimeout(() => this.el.drawer.classList.remove('open'), ms);
+  }
+
+  private updateTasks() {
+    const parts = [];
+    if (this.quests) parts.push(`📜 ${this.quests}`);
+    if (this.tasksTotal) parts.push(`🎯 ${this.tasksDone}/${this.tasksTotal}`);
+    const t = parts.join('  ');
+    if (this.el.tasksCount.textContent !== t) {
+      this.el.tasksCount.textContent = t;
+      this.el.tasks.classList.remove('bump');
+      void this.el.tasks.offsetWidth;
+      this.el.tasks.classList.add('bump');
+    }
+    this.el.tasks.style.display = t ? '' : 'none';
+    this.el.tasks.classList.toggle('done-all', !this.quests && this.tasksDone === this.tasksTotal);
+  }
+
+  /** the cash chip, for things that fly into it */
+  cashRect() {
+    return this.el.tips.getBoundingClientRect();
+  }
+
+  /** coins fly from a screen point into the cash chip */
+  coins(fromX: number, fromY: number, n: number) {
+    const to = this.cashRect();
+    const tx = to.left + to.width / 2;
+    const ty = to.top + to.height / 2;
+    for (let i = 0; i < n; i++) {
+      const c = document.createElement('span');
+      c.className = 'coin';
+      c.textContent = '●';
+      document.body.append(c);
+      const sx = fromX + (Math.random() - 0.5) * 80;
+      const sy = fromY + (Math.random() - 0.5) * 40;
+      const mx = (sx + tx) / 2 + (Math.random() - 0.5) * 160;
+      const my = Math.min(sy, ty) - 60 - Math.random() * 80;
+      const anim = c.animate(
+        [
+          { transform: `translate(${sx}px, ${sy}px) scale(0.4)`, opacity: 0 },
+          { transform: `translate(${mx}px, ${my}px) scale(1.15)`, opacity: 1, offset: 0.45 },
+          { transform: `translate(${tx}px, ${ty}px) scale(0.6)`, opacity: 1 },
+        ],
+        { duration: 650 + i * 60, delay: i * 45, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'both' },
+      );
+      anim.onfinish = () => {
+        c.remove();
+        this.el.tips.classList.remove('bump');
+        void this.el.tips.offsetWidth;
+        this.el.tips.classList.add('bump');
+      };
+    }
+  }
   private badgeQueue: { title: string; desc: string; icon: string }[] = [];
   private badgeBusy = false;
   private lastChallenges = '';
@@ -66,12 +140,12 @@ export class Hud {
     this.el.gauge.style.stroke = s.braking ? '#ff9aa8' : kmh > 30 ? '#ffd27a' : '#fff1b8';
     const state = s.braking ? 'braking' : s.surface ?? '';
     if (this.el.gaugeState.textContent !== state) this.el.gaugeState.textContent = state;
-    if (s.time > 25 && !this.el.keys.classList.contains('fade')) this.el.keys.classList.add('fade');
+    if (s.time > 20 && !this.el.keys.classList.contains('fade')) this.el.keys.classList.add('fade');
     if (this.el.phase.textContent !== s.phase) this.el.phase.textContent = s.phase;
 
     const o = s.orders;
     const pips = Array.from({ length: o.goal }, (_, i) => `<i class="${i < o.delivered ? 'on' : ''}"></i>`).join('');
-    const goal = `Deliveries ${o.delivered}/${o.goal}<span class="pips">${pips}</span>`;
+    const goal = `📦 ${o.delivered}/${o.goal}<span class="pips">${pips}</span>`;
 
     let rows: string;
     if (!o.carried.length) {
@@ -104,18 +178,22 @@ export class Hud {
     if (this.el.cashMini.textContent !== cash) this.el.cashMini.textContent = cash;
     const mini = `${o.delivered}/${o.goal}`;
     if (this.el.goalMini.textContent !== mini) this.el.goalMini.textContent = mini;
-    const tips = `${s.tips.toFixed(2)} € <small>tips</small>`;
-    const key = goal + rows + tips;
+    const tips = `${s.tips.toFixed(2)} €`;
+    if (tips !== this.lastTips) {
+      this.lastTips = tips;
+      this.el.tips.textContent = tips;
+    }
+    const key = goal + rows;
     if (key !== this.last) {
       this.last = key;
       this.el.goal.innerHTML = goal;
       this.el.orders.innerHTML = rows;
-      this.el.tips.innerHTML = tips;
     }
   }
 
   setXp(level: number, xp: number, need: number, pulse = false) {
-    this.el.lvl.textContent = `Lv ${level}`;
+    this.el.lvl.textContent = String(level);
+    this.el.me.style.setProperty('--xp', String(Math.max(0, Math.min(1, xp / need))));
     this.el.xpbar.style.width = `${Math.round((xp / need) * 100)}%`;
     this.el.xpLabel.textContent = `${Math.round(xp)}/${need} xp`;
     if (pulse) {
@@ -133,8 +211,13 @@ export class Hud {
       })
       .join('');
     if (html !== this.lastChallenges) {
+      const doneBefore = this.tasksDone;
       this.lastChallenges = html;
       this.el.challenges.innerHTML = html;
+      this.tasksDone = list.filter((c) => c.done).length;
+      this.tasksTotal = list.length;
+      this.updateTasks();
+      if (this.tasksDone > doneBefore) this.peekDrawer();
     }
   }
 
@@ -150,8 +233,12 @@ export class Hud {
       })
       .join('');
     if (html !== this.lastQuests) {
+      const had = this.lastQuests;
       this.lastQuests = html;
       this.el.questLog.innerHTML = html;
+      this.quests = q.active.length;
+      this.updateTasks();
+      if (html && html !== had) this.peekDrawer();
     }
   }
 
@@ -164,7 +251,7 @@ export class Hud {
     if (streak === this.lastStreak) return;
     const up = streak > this.lastStreak;
     this.lastStreak = streak;
-    this.el.streak.textContent = streak >= 2 ? `🔥 ${streak} on time · tips ×${mul.toFixed(1)}` : '';
+    this.el.streak.textContent = streak >= 2 ? `🔥 ×${mul.toFixed(1)}` : '';
     if (up && streak >= 2) {
       this.el.streak.classList.remove('bump');
       void this.el.streak.offsetWidth;

@@ -20,38 +20,40 @@
     <div id="hud">
       <header class="top">
         <div class="left">
-          <div class="panel player">
-            <div class="rider-card" id="rider-card"><canvas id="portrait" class="portrait"></canvas></div>
-            <div class="player-info">
-              <div class="title-row">
-                <span class="title">Chill Rider</span>
-                <span class="lvl-badge" id="lvl">Lv 1</span>
-                <span class="goal-mini" id="goal-mini"></span>
-                <span class="cash-mini" id="cash-mini"></span>
-              </div>
-              <div class="place"><span id="place">Peach Village</span><span class="sep"> · </span><span id="phase">Golden Hour</span></div>
-              <div class="meter hp" title="Health"><span class="ico">♥</span><i><b id="hp-bar"></b></i><span class="meter-label" id="hp-label">feeling good</span></div>
-              <div class="meter xp" title="Experience"><span class="ico">★</span><i><b id="xpbar"></b></i><span class="meter-label" id="xp-label"></span></div>
+          <div class="me-row" id="me-row">
+            <div class="me" id="me">
+              <div class="rider-card" id="rider-card"><canvas id="portrait" class="portrait"></canvas></div>
+              <span class="me-lvl" id="lvl">1</span>
+            </div>
+            <div class="status">
+              <div class="hpbar" title="Health"><b id="hp-bar"></b></div>
+              <div class="goal" id="goal"></div>
             </div>
           </div>
-          <div class="panel goal-panel"><div class="goal" id="goal"></div></div>
           <div class="orders" id="orders"></div>
-          <div class="panel quest-log" id="quest-log"></div>
-          <div class="panel challenges" id="challenges"></div>
+          <button class="chip tasks" id="tasks-btn" aria-label="Tasks"><span id="tasks-count">🎯</span></button>
+          <div class="drawer" id="drawer">
+            <div class="quest-log" id="quest-log"></div>
+            <div class="challenges" id="challenges"></div>
+          </div>
+          <div hidden>
+            <span id="hp-label"></span><span id="xp-label"></span><b id="xpbar"></b><span id="place"></span><span id="phase"></span>
+            <span id="goal-mini"></span><span id="cash-mini"></span><span id="finds"></span>
+            <button id="book-btn"></button><button id="view-btn"></button>
+          </div>
         </div>
         <div class="right">
-          <div class="panel map-panel">
-            <canvas id="minimap" class="minimap"></canvas>
-            <span class="compass">N</span>
-            <div class="clock-wrap"><canvas id="clock" class="clock"></canvas><span class="clock-time" id="clock-time">09:00</span></div>
+          <div class="right-top">
+            <button class="menu-btn" id="menu-btn" aria-label="Menu"><i></i><i></i><i></i></button>
+            <div class="map-panel">
+              <canvas id="minimap" class="minimap"></canvas>
+              <div class="clock-wrap"><canvas id="clock" class="clock"></canvas><span class="clock-time" id="clock-time">09:00</span></div>
+            </div>
           </div>
-          <div class="panel purse">
-            <div class="tips" id="tips"></div>
-            <div class="finds" id="finds"></div>
-            <div class="streak" id="streak"></div>
+          <div class="chips">
+            <span class="chip streak" id="streak"></span>
+            <span class="chip cash" id="tips"></span>
           </div>
-          <button id="book-btn" class="pill">📒 Logbook</button>
-          <button id="view-btn" class="pill" aria-label="Switch camera view">🧊 Iso</button>
         </div>
       </header>
 
@@ -68,26 +70,8 @@
         </div>
       </div>
       <div id="badge" class="badge"></div>
-      <div id="snap" class="snap" role="status">
-        <div class="snap-photo">
-          <canvas id="snap-art"></canvas>
-          <div class="snap-caption" id="snap-caption"></div>
-        </div>
-        <div class="snap-info">
-          <div class="snap-head"><b id="snap-title">Delivered!</b><span id="snap-stars">★★★</span></div>
-          <div class="snap-item" id="snap-item"></div>
-          <div class="snap-route" id="snap-route"></div>
-          <ul class="snap-parts" id="snap-parts"></ul>
-          <div class="snap-total" id="snap-total"></div>
-        </div>
-      </div>
-
       <footer class="bottom">
-        <div class="panel keys" id="hint">
-          <div class="keyrow"><kbd>W</kbd><span>pedal</span><kbd>S</kbd><span>brake</span><kbd>A</kbd><kbd>D</kbd><span>steer</span></div>
-          <div class="keyrow"><kbd>B</kbd><span>bell</span><kbd>L</kbd><span>logbook</span><kbd>I</kbd><span>iPod</span><kbd>,</kbd><kbd>.</kbd><span>station</span><kbd>V</kbd><span>view</span><kbd>H</kbd><span>hide</span><kbd>P</kbd><span>pause</span></div>
-          <div class="keytip">Stop in a ring to pick up, deliver or talk · 🔧 upgrades at the bike workshop · 👕 style at the tailor</div>
-        </div>
+        <div class="keys" id="hint"><kbd>W</kbd> ride <kbd>A</kbd><kbd>D</kbd> steer <kbd>S</kbd> brake <kbd>Esc</kbd> menu</div>
         <button class="radio glass" id="radio" aria-label="Open iPod">
           <span class="mini-ipod" aria-hidden="true"><i class="mi-screen"></i><i class="mi-wheel"></i></span>
           <span class="radio-info">
@@ -117,10 +101,26 @@
         <span>PEDAL</span>
       </button>
       <button id="t-bell" class="tbtn bell" aria-label="Bell">🔔</button>
-    <div class="touch-hint" id="touch-hint">drag on the left to steer · hold PEDAL to ride</div>
+    <div class="touch-hint" id="touch-hint">drag to steer · hold pedal</div>
     </div>
 
-    <div class="ipod hidden" id="ipod" role="dialog" aria-label="iPod">
+<div id="snap" class="snap" role="status">
+        <div class="snap-glow"></div>
+        <div class="snap-stage">
+          <div class="snap-kicker" id="snap-title">Delivered!</div>
+          <div class="snap-photo">
+            <canvas id="snap-art"></canvas>
+            <div class="snap-caption" id="snap-caption"></div>
+            <div class="snap-stars" id="snap-stars"></div>
+          </div>
+          <div class="snap-item" id="snap-item"></div>
+          <div class="snap-route" id="snap-route"></div>
+          <ul class="snap-parts" id="snap-parts"></ul>
+          <div class="snap-total" id="snap-total"></div>
+        </div>
+      </div>
+
+        <div class="ipod hidden" id="ipod" role="dialog" aria-label="iPod">
       <div class="ipod-body">
         <div class="ipod-screen" id="ipod-screen">
           <div class="ip-bar"><span id="ip-title">Stations</span><span class="ip-batt"><i id="ip-play">▶</i> <b></b></span></div>
@@ -147,25 +147,40 @@
       <button class="ipod-close" id="ipod-close" aria-label="Close iPod">✕</button>
     </div>
 
-    <div id="start" class="overlay-card">
-      <div class="card">
+    <div id="start" class="overlay-card start">
+      <div class="card minimal">
         <h1>Chill Rider</h1>
-        <p>A lo-fi bike courier. Pick up orders at the little shops,<br />ride them to the right address before the timer runs out.</p>
+        <p class="tag">a lo-fi bike courier</p>
         <div class="row">
-          <button id="start-btn" class="start-btn">Start riding</button>
-          <button id="start-places" class="start-btn ghost">🗺 Choose where</button>
+          <button id="start-btn" class="start-btn">Ride</button>
+          <button id="start-places" class="start-btn ghost">Where</button>
         </div>
         <p class="small" id="start-where"></p>
-        <p class="small">Trees, ponds and walls are in the way — roads are fastest. Ring the bell at people walking by.<br />Find the hidden postcards, level up and tune your bike in the garage. Headphones recommended 🎧</p>
-        <p class="small" id="start-profile"></p>
+        <p class="small faint" id="start-profile"></p>
       </div>
     </div>
 
-    <div id="pause" class="overlay-card hidden">
-      <div class="card">
-        <h1>Paused</h1>
-        <p>Take a breath.</p>
-        <button id="resume-btn" class="start-btn">Keep riding</button>
+    <div id="pause" class="menu hidden" role="dialog" aria-label="Menu">
+      <div class="menu-inner">
+        <div class="menu-head">
+          <span class="menu-title">Chill Rider</span>
+          <span class="menu-sub" id="menu-sub"></span>
+        </div>
+        <nav class="menu-list">
+          <button id="resume-btn" class="menu-item main">Resume</button>
+          <button class="menu-item" data-menu="book">Logbook</button>
+          <button class="menu-item" data-menu="places">Where to ride</button>
+          <button class="menu-item" data-menu="view">Camera <em id="menu-view">Isometric</em></button>
+          <button class="menu-item" data-menu="ipod">Music <em id="menu-music">off</em></button>
+          <button class="menu-item" data-menu="keys">Controls</button>
+        </nav>
+        <div class="menu-keys" id="menu-keys">
+          <span><kbd>W</kbd> pedal</span><span><kbd>S</kbd> brake</span><span><kbd>A</kbd><kbd>D</kbd> steer</span>
+          <span><kbd>B</kbd> bell</span><span><kbd>L</kbd> logbook</span><span><kbd>I</kbd> iPod</span>
+          <span><kbd>,</kbd><kbd>.</kbd> station</span><span><kbd>V</kbd> camera</span><span><kbd>H</kbd> hide HUD</span>
+          <span class="wide">Stop in a ring to pick up, deliver or talk · 🔧 upgrades at the bike workshop · 🧣 style at the tailor</span>
+        </div>
+        <div class="menu-stats" id="menu-stats"></div>
       </div>
     </div>
 

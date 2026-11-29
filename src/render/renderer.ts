@@ -201,6 +201,17 @@ export class Renderer {
   }
 
   // ------------------------------------------------------------ effects API
+  private kick = 0;
+  private hopT = 0;
+  /** a quick camera zoom punch (pickups, deliveries) */
+  punch(amount = 0.08) {
+    this.kick = Math.min(0.2, this.kick + amount);
+  }
+  /** the rider does a little hop */
+  hop() {
+    this.hopT = 0.45;
+  }
+
   shake(amount: number) {
     this.shakeAmt = Math.min(1, this.shakeAmt + amount);
   }
@@ -236,6 +247,10 @@ export class Renderer {
     let ty = r.y + Math.sin(r.heading) * look;
     if (!this.camInit) this.ppm = target;
     this.ppm += (target - this.ppm) * damp(1.2, dt);
+    // the punch springs in fast and eases back out
+    this.kick = Math.max(0, this.kick - dt * 0.35);
+    this.ppm += target * this.kick * 0.25 * damp(12, dt);
+    this.hopT = Math.max(0, this.hopT - dt);
     // keep the camera inside the map
     if (this.iso) {
       tx = clamp(tx, 0, map.width);
@@ -807,11 +822,15 @@ export class Renderer {
     const cargo = orders ? orders.carried.map((o) => css(o.shop.shop!.roof)) : [];
     const fall = r.fallen > 0 ? Math.min(1, (1.3 - r.fallen) * 6) : 0;
     add(r.x - 0.5, r.y - 0.5, r.x + 0.5, r.y + 0.5, 2, () => {
+      const hop = this.hopT > 0 ? Math.sin((1 - this.hopT / 0.45) * Math.PI) * this.ppm * 0.7 : 0;
+      this.ctx.save();
+      this.ctx.translate(0, -hop);
       iso.cyclist(I, r.x, r.y, r.heading, r.crank, r.lean, {
         frame: st.frame === 'rainbow' ? '#e4677b' : st.frame,
         shirt: '#f4c063', pants: '#5a6fb0', beanie: st.beanie, scarf: st.scarf === 'rainbow' ? '#ff8f8f' : st.scarf,
         cargo, helmet: (sc.gear?.helmet ?? 0) > 0, basket: true,
       }, fall, r.fallAngle >= 0 ? 1 : -1);
+      this.ctx.restore();
       if (r.dizzy > 0 || r.fallen > 0) {
         const c = I.P(r.x, r.y, 2.3);
         this.ctx.fillStyle = '#ffe08a';
@@ -1038,13 +1057,13 @@ export class Renderer {
     this.screenT();
     const [tx, ty] = this.P(gx, gy);
     const m = 34;
-    if (tx < m || tx > W - m || ty < m + 40 || ty > H - m - 40) {
+    if (tx < m || tx > W - m || ty < 170 || ty > H - m - 40) {
       const cx = W / 2;
       const cy = H / 2;
       const ddx = tx - cx;
       const ddy = ty - cy;
       // keep the pills clear of the HUD panels and the thumb controls at the bottom
-      const vLimit = ddy > 0 ? H / 2 - 140 : H / 2 - m - 60;
+      const vLimit = ddy > 0 ? H / 2 - 140 : H / 2 - 170;
       const k = Math.min((W / 2 - m - 10) / Math.abs(ddx || 1), vLimit / Math.abs(ddy || 1));
       const ex = cx + ddx * k;
       const ey = cy + ddy * k;
@@ -3044,6 +3063,28 @@ export class Renderer {
       const x = t.x0 + (t.x1 - t.x0) * k;
       const y = t.y0 + (t.y1 - t.y0) * k;
       const h = Math.sin(k * Math.PI); // height of the arc → scale + shadow offset
+      if (this.iso) {
+        // a real arc through the air, with its shadow on the ground
+        ctx.save();
+        this.screenT();
+        const g = this.P(x, y, 0);
+        const p = this.P(x, y, 1 + h * 3);
+        const sz = ppm * 0.45;
+        ctx.fillStyle = 'rgba(50,25,50,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(g[0], g[1], sz * 0.7, sz * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.translate(p[0], p[1]);
+        ctx.rotate(k * Math.PI * 2);
+        ctx.fillStyle = css(t.color);
+        ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(-sz / 2, -sz / 2, sz, sz * 0.25);
+        ctx.fillStyle = 'rgba(90,50,40,0.35)';
+        ctx.fillRect(-sz * 0.08, -sz / 2, sz * 0.16, sz);
+        ctx.restore();
+        continue;
+      }
       const s = ppm * 0.5 * (1 + h * 0.8);
       ctx.fillStyle = 'rgba(50,25,50,0.2)';
       ctx.beginPath();

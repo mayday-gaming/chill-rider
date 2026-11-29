@@ -27,9 +27,12 @@ export class Places {
     this.root.classList.remove('hidden');
   }
 
+  onClose: (() => void) | null = null;
+
   close() {
     this.isOpen = false;
     this.root.classList.add('hidden');
+    this.onClose?.();
   }
 
   private render() {

@@ -195,6 +195,16 @@ export class AudioEngine {
     this.boom!.triggerAttackRelease('G1', '8n', t0 + 0.36, 0.6);
   }
 
+  /** the till: a bright two-note ding and a little coin shimmer */
+  cash(good = true) {
+    if (!this.ready) return;
+    const now = Tone.now() + 0.02;
+    const notes = good ? ['E6', 'A6'] : ['C6', 'E6'];
+    this.chime.triggerAttackRelease(notes[0], '16n', now, 0.5);
+    this.chime.triggerAttackRelease(notes[1], '8n', now + 0.09, 0.55);
+    for (let k = 0; k < 6; k++) this.chime.triggerAttackRelease(['C7', 'E7', 'G7', 'B6'][k % 4], '32n', now + 0.25 + k * 0.05, 0.18);
+  }
+
   /** soft "pop" when a parcel changes hands */
   pop() {
     if (!this.ready) return;

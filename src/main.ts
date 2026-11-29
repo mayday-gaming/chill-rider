@@ -72,6 +72,13 @@ const riderStyle = () => ({
   scarf: cosmeticColor(profile.equipped.scarf),
 });
 const snapCard = new SnapshotCard(riderStyle, () => profile.upgrades);
+snapCard.onShow = (s) => audio.cash(s.onTime);
+snapCard.onClose = (s) => {
+  // coins fly from the middle of the screen into the wallet
+  hud.coins(window.innerWidth / 2, window.innerHeight * 0.55, Math.max(3, Math.min(12, Math.round(s.tip * 1.5))));
+  window.setTimeout(() => audio.collect(), 500);
+  last = performance.now();
+};
 const SHOP_ICON: Record<string, string> = { pizza: '🍕', cafe: '☕', comics: '📚', gelato: '🍨', bakery: '🥐', florist: '💐', records: '💿', books: '📖' };
 
 /** pick a pose that fits how the delivery went */
@@ -236,10 +243,13 @@ document.getElementById('start-profile')!.textContent =
     ? `Welcome back · level ${profile.level} · ${profile.wallet.toFixed(2)} € · ${profile.stats.towns} towns done`
     : '';
 
+document.body.classList.add('pre');
+
 async function start() {
   if (started) return;
   started = true;
   startEl.classList.add('hidden');
+  document.body.classList.remove('pre');
   hud.toast(map.theme.name, rain ? 'a rainy day — tips are better' : 'pick up your first order at a shop', 2800);
   await audio.start();
   await audio.radio.play();
@@ -250,7 +260,51 @@ async function start() {
 function setPaused(p: boolean) {
   if (!started || !completeEl.classList.contains('hidden') || garage.isOpen) return;
   paused = p;
+  if (p) fillMenu();
   pauseEl.classList.toggle('hidden', !p);
+  if (!p) document.getElementById('menu-keys')!.classList.remove('open');
+}
+
+function fillMenu() {
+  const l = lightAt(time);
+  document.getElementById('menu-sub')!.textContent = `${map.theme.name} · ${formatHour(l.hour)}`;
+  document.getElementById('menu-view')!.textContent = renderer.iso ? 'Isometric' : 'Top-down';
+  document.getElementById('menu-music')!.textContent = audio.radio.playing ? `${audio.radio.station.name}` : 'off';
+  const st = profile.stats;
+  const found = secrets.filter((x) => x.got).length;
+  document.getElementById('menu-stats')!.textContent =
+    `Level ${profile.level} · ${profile.wallet.toFixed(2)} € · ${st.deliveries} deliveries · ${st.onTime} on time · ✉ ${postcards.filter((c) => c.got).length}/3 · 🗝 ${found}/${secrets.length}`;
+}
+
+document.getElementById('menu-btn')!.addEventListener('click', () => setPaused(true));
+pauseEl.addEventListener('click', (e) => {
+  if (e.target === pauseEl) setPaused(false);
+});
+for (const b of pauseEl.querySelectorAll<HTMLElement>('[data-menu]')) {
+  b.addEventListener('click', () => {
+    switch (b.dataset.menu) {
+      case 'book':
+        setPaused(false);
+        openGarage('book');
+        break;
+      case 'places':
+        setPaused(false);
+        paused = true;
+        places.open();
+        break;
+      case 'view':
+        toggleView();
+        fillMenu();
+        break;
+      case 'ipod':
+        setPaused(false);
+        ipod.open();
+        break;
+      case 'keys':
+        document.getElementById('menu-keys')!.classList.toggle('open');
+        break;
+    }
+  });
 }
 
 let pausedBeforeGarage = false;
@@ -453,6 +507,9 @@ const whereLabel = () => {
   document.getElementById('start-where')!.textContent = `📍 ${map.theme.name}`;
 };
 whereLabel();
+places.onClose = () => {
+  if (started && completeEl.classList.contains('hidden') && !garage.isOpen) paused = false;
+};
 places.onPick = (id, townIndex) => {
   places.close();
   profile.place = id;
@@ -551,6 +608,8 @@ function handle(ev: OrderEvent, nightNow: number) {
       const tag = o.kind === 'rush' ? '⚡ rush · ' : o.kind === 'vip' ? '★ VIP · ' : '';
       hud.toast(`${o.item} for ${o.house.no} ${o.house.street}`, `${tag}${o.limit}s · ${o.fragile ? 'fragile — mind the trees' : o.hot ? `${o.shop.shop!.hotWord} — hurry for a bonus` : 'from ' + o.shop.shop!.name}`, 3000);
       renderer.toss(o.shop.doorX, o.shop.doorY, rider.x, rider.y, o.shop.shop!.roof);
+      renderer.punch(0.06);
+      renderer.hop();
       if (o.kind !== 'normal') renderer.floatText(rider.x, rider.y, o.kind === 'rush' ? '⚡ Rush!' : '★ VIP', '#ffe08a');
       audio.pop();
       break;
@@ -602,7 +661,10 @@ function handle(ev: OrderEvent, nightNow: number) {
         parcel: cssColor(o.shop.shop!.roof),
         sky: skyNow(),
       };
-      snapCard.show(snap);
+      // let the parcel land and the customer wave, then the snapshot fills the screen
+      renderer.punch(0.12);
+      renderer.hop();
+      window.setTimeout(() => snapCard.show(snap), 950);
       const { parts: _parts, ...entry } = snap;
       void _parts;
       profile.journal.unshift(entry);
@@ -819,7 +881,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (paused) return;
+  // the delivery snapshot holds the world for a moment
+  if (paused || snapCard.isOpen) return;
 
   time += dt;
   acc += dt;

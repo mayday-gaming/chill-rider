@@ -37,7 +37,9 @@ generative lo-fi radio plays.
   tyres, disc brakes, racks up to a cargo-bike box, suspension, thermal bag, headlight, helmet & pads, bell), some
   locked behind your courier level, all visible on the bike in the workshop. Scarves, beanies and paint at
   *Sartoria Sciarpa*; both shops keep opening hours.
-- **Delivery snapshots** — every drop pops up a polaroid of your courier in a pose that fits how it went (wave,
+- **Minimal HUD** — your portrait in an XP ring, a thin health bar, the next order, a 🎯 chip that opens quests and
+  challenges, the map and your cash; everything else lives in the ☰ menu (Esc). Coins fly into the wallet.
+- **Delivery snapshots** — every drop fills the screen for a few seconds with a polaroid of your courier in a pose that fits how it went (wave,
   wheelie, bunny hop, no hands, handing over the parcel, sprinting, or worn out when late), with what you delivered,
   to whom, and the receipt of what it paid. The last 24 are kept in the logbook's journal (tap your portrait or press L).
 - **Isometric view** — a Project Zomboid-style camera: houses, shops, trees, cars, buses, people and the sights stand up
