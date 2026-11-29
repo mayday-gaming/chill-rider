@@ -147,33 +147,7 @@ export class Hud {
     const pips = Array.from({ length: o.goal }, (_, i) => `<i class="${i < o.delivered ? 'on' : ''}"></i>`).join('');
     const goal = `📦 ${o.delivered}/${o.goal}<span class="pips">${pips}</span>`;
 
-    let rows: string;
-    if (!o.carried.length) {
-      const anyWaiting = [...o.waiting.values()].some(Boolean);
-      rows = `<div class="order empty">${anyWaiting ? 'Ride to a shop with a 📦 to pick up an order' : 'Shops are preparing orders…'}</div>`;
-    } else {
-      const dist = (x: typeof o.carried[number]) => Math.hypot(x.house.stopX - s.riderX, x.house.stopY - s.riderY);
-      rows = [...o.carried]
-        .sort((a, b) => dist(a) - dist(b))
-        .map((ord, i) => {
-          const left = ord.deadline - s.time;
-          const [r, g, b] = ord.color;
-          const cls = left < 0 ? 'late' : left < 12 ? 'warn' : '';
-          const cond = ord.fragile ? ` · <b>fragile</b><span class="cond"><i style="width:${Math.round(ord.condition * 100)}%"></i></span>` : '';
-          const d = Math.round(dist(ord));
-          return `<div class="order${i === 0 ? ' target' : ' small'}" style="--c:rgb(${r},${g},${b})">
-            <span class="sw"></span>
-            <span class="addr">${ord.kind === 'rush' ? '⚡ ' : ord.kind === 'vip' ? '★ ' : ''}${ord.house.no} ${esc(ord.house.street)}</span>
-            <span class="timer ${cls}">${left < 0 ? 'late' : fmt(left)}</span>
-            <span class="what">${i === 0 ? `${esc(ord.item)} · ${esc(ord.shop.shop!.name)}${cond} · ` : ''}${d} m</span>
-          </div>`;
-        })
-        .join('');
-    }
-    if (o.carried.length > 1) {
-      const dots = [...o.carried].slice(1).map((x) => `<i style="background:rgb(${x.color.join(',')})"></i>`).join('');
-      rows += `<span class="more">${dots} +${o.carried.length - 1} more ▾</span>`;
-    }
+    this.renderOrders(o, s.time, s.riderX, s.riderY);
     const cash = `${s.tips.toFixed(0)} €`;
     if (this.el.cashMini.textContent !== cash) this.el.cashMini.textContent = cash;
     const mini = `${o.delivered}/${o.goal}`;
@@ -183,11 +157,90 @@ export class Hud {
       this.lastTips = tips;
       this.el.tips.textContent = tips;
     }
-    const key = goal + rows;
-    if (key !== this.last) {
-      this.last = key;
+    if (goal !== this.last) {
+      this.last = goal;
       this.el.goal.innerHTML = goal;
-      this.el.orders.innerHTML = rows;
+    }
+  }
+
+  /**
+   * The order cards are kept and updated in place: rebuilding them ten times a
+   * second restarted their entrance animation and made them flicker.
+   */
+  private cards = new Map<number, { el: HTMLElement; addr: HTMLElement; timer: HTMLElement; what: HTMLElement }>();
+  private emptyEl: HTMLElement | null = null;
+  private moreEl: HTMLElement | null = null;
+
+  private renderOrders(o: Orders, time: number, rx: number, ry: number) {
+    const box = this.el.orders;
+    const set = (el: HTMLElement, v: string) => {
+      if (el.textContent !== v) el.textContent = v;
+    };
+    if (!o.carried.length) {
+      for (const c of this.cards.values()) c.el.remove();
+      this.cards.clear();
+      this.moreEl?.remove();
+      this.moreEl = null;
+      const anyWaiting = [...o.waiting.values()].some(Boolean);
+      const msg = anyWaiting ? 'Ride to a shop with a 📦 to pick up an order' : 'Shops are preparing orders…';
+      if (!this.emptyEl) {
+        this.emptyEl = document.createElement('div');
+        this.emptyEl.className = 'order empty';
+        box.append(this.emptyEl);
+      }
+      set(this.emptyEl, msg);
+      return;
+    }
+    this.emptyEl?.remove();
+    this.emptyEl = null;
+    const dist = (x: (typeof o.carried)[number]) => Math.hypot(x.house.stopX - rx, x.house.stopY - ry);
+    const list = [...o.carried].sort((a, b) => dist(a) - dist(b));
+    const alive = new Set(list.map((x) => x.id));
+    for (const [id, c] of this.cards) {
+      if (!alive.has(id)) {
+        c.el.remove();
+        this.cards.delete(id);
+      }
+    }
+    list.forEach((ord, i) => {
+      let c = this.cards.get(ord.id);
+      if (!c) {
+        const el = document.createElement('div');
+        el.className = 'order';
+        const [r, g, b] = ord.color;
+        el.style.setProperty('--c', `rgb(${r},${g},${b})`);
+        el.innerHTML = '<span class="sw"></span><span class="addr"></span><span class="timer"></span><span class="what"></span>';
+        c = { el, addr: el.querySelector('.addr')!, timer: el.querySelector('.timer')!, what: el.querySelector('.what')! };
+        set(c.addr, `${ord.kind === 'rush' ? '⚡ ' : ord.kind === 'vip' ? '★ ' : ''}${ord.house.no} ${ord.house.street}`);
+        this.cards.set(ord.id, c);
+      }
+      const cls = `order${i === 0 ? ' target' : ' small'}`;
+      if (c.el.className !== cls) c.el.className = cls;
+      // keep the DOM order matching the distance order without re-inserting needlessly
+      if (box.children[i] !== c.el) box.insertBefore(c.el, box.children[i] ?? null);
+      const left = ord.deadline - time;
+      const tcls = `timer ${left < 0 ? 'late' : left < 12 ? 'warn' : ''}`;
+      if (c.timer.className !== tcls) c.timer.className = tcls;
+      set(c.timer, left < 0 ? 'late' : fmt(left));
+      const d = Math.round(dist(ord) / 5) * 5;
+      const cond = ord.fragile ? ` · fragile ${Math.round(ord.condition * 100)}%` : '';
+      set(c.what, i === 0 ? `${ord.item} · ${ord.shop.shop!.name}${cond} · ${d} m` : `${d} m`);
+    });
+    if (list.length > 1) {
+      if (!this.moreEl) {
+        this.moreEl = document.createElement('span');
+        this.moreEl.className = 'more';
+      }
+      const label = `+${list.length - 1} more ▾`;
+      const dots = list.slice(1).map((x) => `rgb(${x.color.join(',')})`).join('|');
+      if (this.moreEl.dataset.k !== label + dots) {
+        this.moreEl.dataset.k = label + dots;
+        this.moreEl.innerHTML = list.slice(1).map((x) => `<i style="background:rgb(${x.color.join(',')})"></i>`).join('') + ` ${label}`;
+      }
+      if (box.lastElementChild !== this.moreEl) box.append(this.moreEl);
+    } else {
+      this.moreEl?.remove();
+      this.moreEl = null;
     }
   }
 
