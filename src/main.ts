@@ -202,6 +202,7 @@ input.onToggle = (what) => {
     case 'radio': void toggleRadio(); break;
     case 'next': audio.radio.next(); break;
     case 'ipod': ipod.toggle(); break;
+    case 'view': toggleView(); break;
     case 'stPrev': ipod.step(-1); break;
     case 'stNext': ipod.step(1); break;
     case 'hud': hudVisible = !hudVisible; hud.setVisible(hudVisible); break;
@@ -420,6 +421,31 @@ function checkRedLights() {
 }
 
 document.getElementById('start-btn')!.addEventListener('click', () => void start());
+
+// ------------------------------------------------------------ camera view
+const viewBtn = document.getElementById('view-btn')!;
+function applyView() {
+  viewBtn.textContent = renderer.iso ? '🧊 Iso' : '🗺 Top';
+  viewBtn.title = renderer.iso ? 'Isometric view (V to switch)' : 'Top-down view (V to switch)';
+}
+function toggleView() {
+  renderer.iso = !renderer.iso;
+  renderer.reset();
+  try {
+    localStorage.setItem('chill-rider:view', renderer.iso ? 'iso' : 'top');
+  } catch {
+    /* ignore */
+  }
+  applyView();
+  hud.toast(renderer.iso ? 'Isometric view' : 'Top-down view', 'press V to switch', 1600);
+}
+try {
+  renderer.iso = localStorage.getItem('chill-rider:view') !== 'top';
+} catch {
+  /* ignore */
+}
+applyView();
+viewBtn.addEventListener('click', () => toggleView());
 
 // ------------------------------------------------------------ destinations
 const places = new Places(profile);
@@ -798,6 +824,8 @@ function frame(now: number) {
   time += dt;
   acc += dt;
   const controls = started ? input.read() : { pedal: 0, brake: false, steer: 0, aim: null };
+  // the joystick points on screen; in the isometric view that's a rotated world direction
+  if (controls.aim !== null) controls.aim = renderer.screenAngle(Math.cos(controls.aim), Math.sin(controls.aim));
   critters.update(dt, rider.x, rider.y, rider.speed);
   const movers: Mover[] = critters.obstacles().map((o) => ({ x: o.x, y: o.y, r: o.r, kind: 'person' as const, onHit: () => (o.w.bumped = 1.4) }));
   if (started) {
@@ -883,6 +911,7 @@ function frame(now: number) {
     traffic,
     secrets,
     quests: started ? quests : null,
+    gear: { helmet: profile.upgrades.helmet, rack: profile.upgrades.rack },
   });
   dayClock.draw(light.hour, light.night);
 

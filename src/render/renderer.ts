@@ -10,6 +10,8 @@ import type { Rider as RiderT } from '../game/rider';
 import { drawRider, type Cargo, type RiderStyle } from './riderDraw';
 import { drawShop, type Painter } from './shops';
 import { drawBridge, drawBridgeTop, drawLandmark, drawLandmarkTop, landmarkHeight } from './landmarks';
+import * as iso from './iso';
+import { drawBridgeIso, drawLandmarkIso, landmarkTop } from './landmarksIso';
 import { isOpen } from '../game/themes';
 import type { Secret } from '../game/map';
 import { signal } from '../game/lights';
@@ -57,7 +59,16 @@ export interface Scene {
   traffic: Traffic | null;
   secrets: (Secret & { got: boolean })[];
   quests: Quests | null;
+  /** fitted parts that show on the rider */
+  gear?: { helmet: number; rack: number };
 }
+
+const SHOP_ICONS: Record<string, string> = {
+  pizza: '🍕', cafe: '☕', comics: '📚', gelato: '🍨', bakery: '🥐', florist: '💐', records: '💿', books: '📖', bikeshop: '🔧', boutique: '🧣',
+};
+/** sights whose flat drawing is still useful on the ground under the 3D volumes */
+const FLAT_GROUND = new Set(['trafalgar', 'eye', 'tower']);
+const DOORS = ['#7a4a5a', '#4a6a8a', '#5a7a5a', '#8a5a3a', '#3a3a4a', '#a04a4a'];
 
 interface Floater { text: string; x: number; y: number; t: number; color: string; big: boolean }
 interface Toss { x0: number; y0: number; x1: number; y1: number; t: number; dur: number; color: RGB }
@@ -73,6 +84,10 @@ export class Renderer {
   private H = 0;
   private dpr = 1;
   ppm = 20;
+  /** isometric ("Zomboid") view; false = straight top-down */
+  iso = true;
+  private readonly K = Math.SQRT1_2;
+  private readonly ZF = 0.78;
   camX = 0;
   camY = 0;
   private camInit = false;
@@ -129,11 +144,50 @@ export class Renderer {
     this.grain = this.ctx.createPattern(c, 'repeat');
   }
 
+  /** world → flat camera space (pixels, origin at the camera); the canvas transform does the rest */
   sx(x: number) {
-    return (x - this.camX) * this.ppm + this.W / 2 + this.shakeX;
+    return (x - this.camX) * this.ppm;
   }
   sy(y: number) {
-    return (y - this.camY) * this.ppm + this.H / 2 + this.shakeY;
+    return (y - this.camY) * this.ppm;
+  }
+
+  /** the ground transform: top-down or isometric */
+  private groundT(c: CanvasRenderingContext2D = this.ctx) {
+    const d = this.dpr;
+    const ox = d * (this.W / 2 + this.shakeX);
+    const oy = d * (this.H / 2 + this.shakeY);
+    if (this.iso) c.setTransform(d * this.K, (d * this.K) / 2, -d * this.K, (d * this.K) / 2, ox, oy);
+    else c.setTransform(d, 0, 0, d, ox, oy);
+  }
+
+  /** plain screen pixels, for upright things and the HUD-ish overlays */
+  private screenT(c: CanvasRenderingContext2D = this.ctx) {
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  /** world (x, y, height) → screen pixels */
+  P(x: number, y: number, z = 0): [number, number] {
+    const fx = this.sx(x);
+    const fy = this.sy(y);
+    if (this.iso) return [this.W / 2 + this.shakeX + this.K * (fx - fy), this.H / 2 + this.shakeY + (this.K / 2) * (fx + fy) - z * this.ppm * this.ZF];
+    return [this.W / 2 + this.shakeX + fx, this.H / 2 + this.shakeY + fy - z * this.ppm * 0.5];
+  }
+
+  /** screen pixels → world ground point */
+  unproject(X: number, Y: number): [number, number] {
+    const a = X - this.W / 2;
+    const b = Y - this.H / 2;
+    if (!this.iso) return [this.camX + a / this.ppm, this.camY + b / this.ppm];
+    const fx = (a / this.K + (2 * b) / this.K) / 2;
+    const fy = ((2 * b) / this.K - a / this.K) / 2;
+    return [this.camX + fx / this.ppm, this.camY + fy / this.ppm];
+  }
+
+  /** a screen direction (joystick) → a world heading */
+  screenAngle(dx: number, dy: number) {
+    if (!this.iso) return Math.atan2(dy, dx);
+    return Math.atan2(2 * dy - dx, dx + 2 * dy);
   }
 
   reset() {
@@ -175,7 +229,7 @@ export class Renderer {
 
   updateCamera(r: Rider, map: GameMap, dt: number) {
     const portrait = this.H > this.W;
-    const base = clamp(Math.min(this.W, this.H) / (portrait ? 20 : 32), 14, 40);
+    const base = clamp(Math.min(this.W, this.H) / (portrait ? 20 : 32), 14, 40) * (this.iso ? 1.3 : 1);
     const target = base * (1 - 0.12 * clamp(r.speed / 9, 0, 1));
     const look = 0.9 * r.speed;
     let tx = r.x + Math.cos(r.heading) * look;
@@ -183,10 +237,15 @@ export class Renderer {
     if (!this.camInit) this.ppm = target;
     this.ppm += (target - this.ppm) * damp(1.2, dt);
     // keep the camera inside the map
-    const hw = this.W / 2 / this.ppm;
-    const hh = this.H / 2 / this.ppm;
-    tx = map.width > hw * 2 ? clamp(tx, hw, map.width - hw) : map.width / 2;
-    ty = map.height > hh * 2 ? clamp(ty, hh, map.height - hh) : map.height / 2;
+    if (this.iso) {
+      tx = clamp(tx, 0, map.width);
+      ty = clamp(ty, 0, map.height);
+    } else {
+      const hw = this.W / 2 / this.ppm;
+      const hh = this.H / 2 / this.ppm;
+      tx = map.width > hw * 2 ? clamp(tx, hw, map.width - hw) : map.width / 2;
+      ty = map.height > hh * 2 ? clamp(ty, hh, map.height - hh) : map.height / 2;
+    }
     if (!this.camInit) {
       this.camX = tx;
       this.camY = ty;
@@ -200,7 +259,6 @@ export class Renderer {
   render(sc: Scene) {
     const { ctx } = this;
     const { map, rider: r, orders, target, light, time, dt, joy } = sc;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
 
@@ -209,6 +267,7 @@ export class Renderer {
     const sh = this.shakeAmt * this.shakeAmt * 9;
     this.shakeX = (Math.random() - 0.5) * sh;
     this.shakeY = (Math.random() - 0.5) * sh;
+    this.groundT();
 
     const view = this.view();
     this.services = map.buildings.filter((b) => b.kind === 'shop' && isService(b.shop));
@@ -232,33 +291,60 @@ export class Renderer {
     if (sc.quests) this.drawQuestWorld(sc.quests, time, view);
     if (sc.critters) this.drawDucks(sc.critters, time);
     if (sc.critters) this.drawCats(sc.critters, time, view);
-    this.drawRiderSprite(r, orders, time, sc.style);
-    if (sc.critters) this.drawWalkers(sc.critters, time, view);
-    if (sc.traffic) this.drawVehicles(sc.traffic, time, view);
-    this.updateParticles(map, r, light, dt, view);
-    this.drawParticles(light, time, false);
-    this.drawProps(map, view, time);
-    this.drawBuildings(map, view, orders, time);
-    for (const l of map.landmarks) if (this.inView(l.x + l.w / 2, l.y + l.h / 2, Math.max(l.w, l.h) + 4, view)) drawLandmark(this.painter(), l, time, this.night, this.hour);
-    this.drawCustomers(dt, time);
-    this.drawTrees(map, view, time);
-    for (const b of map.bridges) if (this.inView((b.c + 1) * TILE, ((b.r0 + b.r1) / 2) * TILE, 20, view)) drawBridgeTop(this.painter(), b);
-    for (const l of map.landmarks) if (this.inView(l.x + l.w / 2, l.y, Math.max(l.w, l.h) + 20, view)) drawLandmarkTop(this.painter(), l, time, this.night);
-    this.drawLandmarkLabels(map, sc.rider, view);
-    this.drawTrafficLights(map, time, view);
+    if (this.iso) {
+      this.updateParticles(map, r, light, dt, view);
+      this.drawParticles(light, time, false);
+      this.drawProps(map, view, time);
+      // shop forecourts and the flat detail of the sights stay painted on the ground
+      for (const b of map.buildings) if (b.kind === 'shop' && this.inView(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h) + 6, view)) this.shop(b, orders, time);
+      for (const l of map.landmarks) {
+        if (!FLAT_GROUND.has(l.def.kind) || !this.inView(l.x + l.w / 2, l.y + l.h / 2, Math.max(l.w, l.h) + 4, view)) continue;
+        drawLandmark(this.painter(), l, time, this.night, this.hour);
+      }
+      this.screenT();
+      this.drawIsoObjects(sc, view, dt);
+      this.groundT();
+    } else {
+      this.drawRiderSprite(r, orders, time, sc.style);
+      if (sc.critters) this.drawWalkers(sc.critters, time, view);
+      if (sc.traffic) this.drawVehicles(sc.traffic, time, view);
+      this.updateParticles(map, r, light, dt, view);
+      this.drawParticles(light, time, false);
+      this.drawProps(map, view, time);
+      this.drawBuildings(map, view, orders, time);
+      for (const l of map.landmarks) if (this.inView(l.x + l.w / 2, l.y + l.h / 2, Math.max(l.w, l.h) + 4, view)) drawLandmark(this.painter(), l, time, this.night, this.hour);
+      this.drawCustomers(dt, time);
+      this.drawTrees(map, view, time);
+      for (const b of map.bridges) if (this.inView((b.c + 1) * TILE, ((b.r0 + b.r1) / 2) * TILE, 20, view)) drawBridgeTop(this.painter(), b);
+      for (const l of map.landmarks) if (this.inView(l.x + l.w / 2, l.y, Math.max(l.w, l.h) + 20, view)) drawLandmarkTop(this.painter(), l, time, this.night);
+      this.drawLandmarkLabels(map, sc.rider, view);
+      this.drawTrafficLights(map, time, view);
+    }
     this.drawTosses(dt);
     this.drawParticles(light, time, true);
     this.drawCloudShadows(light, time);
     this.drawLighting(map, r, view, light, time, sc.headlight, sc.traffic);
-    if (sc.rain) this.drawRain(time, dt, r);
+    if (sc.rain) {
+      this.screenT();
+      this.drawRain(time, dt, r);
+      this.groundT();
+    }
     this.drawGuides(r, orders, target, time);
     if (sc.quests) this.drawQuestGuides(sc.quests, r, time, !!orders?.carried.length);
+    this.screenT();
     this.drawFloaters(dt);
     if (joy && joy.active) this.drawJoystick(joy);
     this.post();
   }
 
   private view(): View {
+    if (this.iso) {
+      // the screen is a diamond on the ground; tall things below the bottom edge still poke in
+      const pts = [this.unproject(0, 0), this.unproject(this.W, 0), this.unproject(0, this.H + this.ppm * 18), this.unproject(this.W, this.H + this.ppm * 18)];
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      return { x0: Math.min(...xs) - 4, x1: Math.max(...xs) + 4, y0: Math.min(...ys) - 4, y1: Math.max(...ys) + 4 };
+    }
     const hw = this.W / 2 / this.ppm + 4;
     const hh = this.H / 2 / this.ppm + 4;
     return { x0: this.camX - hw, x1: this.camX + hw, y0: this.camY - hh, y1: this.camY + hh };
@@ -281,7 +367,9 @@ export class Renderer {
 
     // beyond the map edge: a darker hedge
     ctx.fillStyle = css(mix(th.grass, [60, 40, 70], 0.3));
+    this.screenT();
     ctx.fillRect(0, 0, this.W, this.H);
+    this.groundT();
 
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
@@ -557,12 +645,223 @@ export class Renderer {
       const tw = ctx.measureText(label).width + fs;
       const px = this.sx(cx);
       const py = this.sy(l.def.kind === 'eye' ? l.y + l.h + 1.2 : l.y - 1.6);
+      if (this.iso) continue;
       ctx.fillStyle = near ? 'rgba(255,241,184,0.96)' : 'rgba(255,250,240,0.85)';
       ctx.beginPath();
       ctx.roundRect(px - tw / 2, py - fs * 0.75, tw, fs * 1.5, fs * 0.75);
       ctx.fill();
       ctx.fillStyle = '#4a2d4a';
       ctx.fillText(label, px, py + 1);
+    }
+  }
+
+  // ================================================================ isometric
+  private isoCtx(): iso.IsoCtx {
+    return { ctx: this.ctx, ppm: this.ppm, P: (x, y, z = 0) => this.P(x, y, z), night: this.night };
+  }
+
+  private drawIsoObjects(sc: Scene, v: View, dt: number) {
+    const { map, rider: r, orders, time } = sc;
+    const I = this.isoCtx();
+    const th = map.theme;
+    const list: iso.Drawable[] = [];
+    const add = (x0: number, y0: number, x1: number, y1: number, h: number, draw: () => void, isRider = false) =>
+      list.push({ x0, y0, x1, y1, h, draw, isRider });
+    const targets = new Set(orders ? orders.carried.map((o) => o.house.id) : []);
+    const big = !!th.city;
+
+    // houses and shops
+    for (const b of map.buildings) {
+      if (!this.inView(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h) + 3, v)) continue;
+      const shop = b.kind === 'shop' ? b.shop! : null;
+      const storeys = shop ? 1 : big ? 2 + (hash(b.id * 3) < 0.5 ? 1 : 0) : hash(b.id * 3) < 0.35 ? 2 : 1;
+      const look: iso.HouseLook = {
+        wall: shop ? mix(th.walls[b.style % th.walls.length], [255, 255, 255], 0.2) : th.walls[b.style % th.walls.length],
+        roof: shop ? shop.roof : th.roofs[b.style % th.roofs.length],
+        storeys,
+        door: DOORS[b.style % DOORS.length],
+        litWindows: this.night > 0.3 && (!!shop || hash(b.id * 7) < 0.7),
+        target: targets.has(b.id),
+        number: b.no,
+        time,
+      };
+      if (shop) {
+        const open = isOpen(shop, this.hour);
+        look.shop = { awning: shop.awning, awning2: shop.awning2, name: shop.name, open, waiting: !!orders && !!orders.waiting.get(b.id), icon: SHOP_ICONS[shop.id] ?? '🛍' };
+      }
+      add(b.x, b.y, b.x + b.w, b.y + b.h, storeys * 3 + 2, () => iso.house(I, b, look));
+    }
+    // trees
+    for (const t of map.trees) {
+      if (!this.inView(t.x, t.y, t.r + 1, v)) continue;
+      const base = th.tree[t.color % th.tree.length];
+      add(t.x - 0.3, t.y - 0.3, t.x + 0.3, t.y + 0.3, 3 + t.r * 1.5, () => iso.tree(I, t, base, time));
+    }
+    // street furniture
+    for (const p of map.props) {
+      if (!this.inView(p.x, p.y, 4, v)) continue;
+      const rr = Math.max(0.35, p.r, p.len ?? 0);
+      add(p.x - rr, p.y - rr, p.x + rr, p.y + rr, 2, () => iso.prop(I, p, time));
+    }
+    for (const l of map.lamps) {
+      if (!this.inView(l.x, l.y, 3, v)) continue;
+      add(l.x - 0.2, l.y - 0.2, l.x + 0.2, l.y + 0.2, 3.5, () => iso.lampPost(I, l.x, l.y, this.night));
+    }
+    for (const l of map.lights) {
+      if (!this.inView(l.x0, l.y0, 14, v)) continue;
+      for (const [cx, cy, ax] of this.lightHeads(l)) {
+        const sg = signal(l, time, ax);
+        add(cx - 0.15, cy - 0.15, cx + 0.15, cy + 0.15, 3, () => iso.trafficLight(I, cx, cy, sg));
+      }
+    }
+    // landmarks and bridges
+    for (const l of map.landmarks) {
+      if (!this.inView(l.x + l.w / 2, l.y + l.h / 2, Math.max(l.w, l.h) + 6, v)) continue;
+      const eye = l.def.kind === 'eye';
+      add(l.x, eye ? l.y + l.h - 4 : l.y, l.x + l.w, eye ? l.y + l.h - 1 : l.y + l.h, landmarkTop(l), () => drawLandmarkIso(I, l, time, this.hour));
+    }
+    for (const b of map.bridges) {
+      const y0 = b.r0 * TILE;
+      const y1 = (b.r1 + 1) * TILE;
+      if (!this.inView((b.c + 1) * TILE, (y0 + y1) / 2, 24, v)) continue;
+      add(b.c * TILE - 0.6, y0, b.c * TILE, y1, 1, () => drawBridgeIso(I, b, 'west'));
+      add((b.c + 2) * TILE, y0, (b.c + 2) * TILE + 0.6, y1, 1, () => drawBridgeIso(I, b, 'east'));
+      if (b.kind === 'towerbridge') {
+        for (const f of [0.22, 0.78]) {
+          const ty = y0 + (y1 - y0) * f;
+          add(b.c * TILE - 3.6, ty - 1.8, (b.c + 2) * TILE + 3.6, ty + 1.8, 18, () => drawBridgeIso(I, { ...b, r0: b.r0, r1: b.r1 }, 'towers'));
+          break;
+        }
+      }
+    }
+    // traffic
+    if (sc.traffic) {
+      for (const c of sc.traffic.vehicles) {
+        if (!c.active || !this.inView(c.x, c.y, 8, v)) continue;
+        const ext = c.half + 0.2;
+        const lights = this.night > 0.3;
+        add(c.x - ext, c.y - ext, c.x + ext, c.y + ext, c.kind === 'bus' ? 4.3 : 1.8, () => {
+          if (c.kind === 'rider') {
+            iso.cyclist(I, c.x, c.y, c.heading, time * 6 + c.x, 0, { frame: c.color, shirt: c.color2, pants: '#4a4a6a', beanie: c.color, scarf: c.color2, cargo: [] });
+          } else if (c.kind === 'bus') iso.bus(I, c.x, c.y, c.heading, c.half, c.width, c.color2, lights, c.braking);
+          else if (c.kind === 'cab') iso.cab(I, c.x, c.y, c.heading, c.half, c.width, lights, c.braking, Math.sin(c.x * 0.01 + c.max) > -0.3);
+          else if (c.kind === 'van') iso.van(I, c.x, c.y, c.heading, c.half, c.width, c.color, lights, c.braking);
+          else iso.car(I, c.x, c.y, c.heading, c.half, c.width, c.color, lights, c.braking);
+          if (c.honk > 3.4) this.bubble(c.x, c.y, c.kind === 'rider' ? '🔔' : '📯');
+        });
+      }
+    }
+    // people
+    if (sc.critters) {
+      for (const w of sc.critters.walkers) {
+        if (!w.active || !this.inView(w.x, w.y, 3, v)) continue;
+        const facing = this.walkerFacing(w);
+        add(w.x - 0.25, w.y - 0.25, w.x + 0.25, w.y + 0.25, 1.8, () => {
+          iso.person(I, w.x, w.y, facing, w.pause > 0 ? 0 : w.phase, { shirt: w.shirt, hair: w.hair, wave: w.happy > 0 ? time : 0 });
+          if (w.bumped > 0) this.bubble(w.x, w.y, '!');
+          else if (w.happy > 0) this.bubble(w.x, w.y, '♪');
+        });
+        if (w.dog) {
+          const d = w.dog;
+          add(d.x - 0.3, d.y - 0.3, d.x + 0.3, d.y + 0.3, 0.6, () => {
+            const a = I.P(w.x, w.y, 0.9);
+            const b = I.P(d.x, d.y, 0.45);
+            this.ctx.strokeStyle = 'rgba(60,40,50,0.6)';
+            this.ctx.lineWidth = 1;
+            this.ctx.beginPath();
+            this.ctx.moveTo(a[0], a[1]);
+            this.ctx.lineTo(b[0], b[1]);
+            this.ctx.stroke();
+            iso.dog(I, d.x, d.y, facing, d.color, d.wag);
+          });
+        }
+      }
+    }
+    for (let i = this.customers.length - 1; i >= 0; i--) {
+      const c = this.customers[i];
+      c.t += dt;
+      if (c.t > 4.2) {
+        this.customers.splice(i, 1);
+        continue;
+      }
+      const b = c.b;
+      const out = c.t < 0.4 ? c.t / 0.4 : c.t > 3.7 ? Math.max(0, (4.2 - c.t) / 0.5) : 1;
+      const x = b.doorX + b.nx * (0.3 + out * 0.9);
+      const y = b.doorY + b.ny * (0.3 + out * 0.9);
+      add(x - 0.25, y - 0.25, x + 0.25, y + 0.25, 1.8, () => {
+        this.ctx.globalAlpha = Math.min(1, out * 1.5);
+        iso.person(I, x, y, Math.atan2(b.ny, b.nx), 0, { shirt: c.shirt, hair: '#4a3428', wave: c.t > 0.4 && c.t < 3.7 ? time : 0 });
+        this.ctx.globalAlpha = 1;
+        if (c.hearts) {
+          for (let k = 0; k < 3; k++) {
+            const ht = c.t - 0.4 - k * 0.35;
+            if (ht < 0 || ht > 1.6) continue;
+            const p = I.P(x, y, 2.2 + ht * 1.6);
+            this.heart(p[0] + Math.sin(ht * 4 + k) * this.ppm * 0.4 + (k - 1) * this.ppm * 0.4, p[1], this.ppm * 0.28, `rgba(255,120,150,${1 - ht / 1.6})`);
+          }
+        }
+      });
+    }
+    // the rider
+    const st = sc.style;
+    const cargo = orders ? orders.carried.map((o) => css(o.shop.shop!.roof)) : [];
+    const fall = r.fallen > 0 ? Math.min(1, (1.3 - r.fallen) * 6) : 0;
+    add(r.x - 0.5, r.y - 0.5, r.x + 0.5, r.y + 0.5, 2, () => {
+      iso.cyclist(I, r.x, r.y, r.heading, r.crank, r.lean, {
+        frame: st.frame === 'rainbow' ? '#e4677b' : st.frame,
+        shirt: '#f4c063', pants: '#5a6fb0', beanie: st.beanie, scarf: st.scarf === 'rainbow' ? '#ff8f8f' : st.scarf,
+        cargo, helmet: (sc.gear?.helmet ?? 0) > 0, basket: true,
+      }, fall, r.fallAngle >= 0 ? 1 : -1);
+      if (r.dizzy > 0 || r.fallen > 0) {
+        const c = I.P(r.x, r.y, 2.3);
+        this.ctx.fillStyle = '#ffe08a';
+        for (let k = 0; k < 3; k++) {
+          const a = time * 5 + (k / 3) * Math.PI * 2;
+          this.ctx.beginPath();
+          this.ctx.arc(c[0] + Math.cos(a) * this.ppm * 0.6, c[1] + Math.sin(a) * this.ppm * 0.2, Math.max(2.5, this.ppm * 0.16), 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+      }
+    }, true);
+
+    iso.sortDrawables(list);
+    // anything tall in front of the rider fades so you can see yourself
+    const ri = list.findIndex((d) => d.isRider);
+    const rp = this.P(r.x, r.y, 1);
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      let alpha = 1;
+      if (i > ri && d.h > 1.2) {
+        // the silhouette of a box in this projection is a hexagon
+        const hex: [number, number][] = [
+          this.P(d.x0, d.y1, 0), this.P(d.x1, d.y1, 0), this.P(d.x1, d.y0, 0),
+          this.P(d.x1, d.y0, d.h), this.P(d.x0, d.y0, d.h), this.P(d.x0, d.y1, d.h),
+        ];
+        if (insidePoly(rp, hex)) alpha = 0.32;
+      }
+      this.ctx.globalAlpha = alpha;
+      d.draw();
+      this.ctx.globalAlpha = 1;
+    }
+    // names of the sights, above them
+    for (const l of map.landmarks) {
+      if (!this.inView(l.x + l.w / 2, l.y + l.h / 2, Math.max(l.w, l.h) + 6, v)) continue;
+      const cx = l.x + l.w / 2;
+      const near = Math.hypot(r.x - cx, r.y - (l.y + l.h / 2)) < Math.max(l.w, l.h) / 2 + 18;
+      const p = this.P(cx, l.y + l.h / 2, landmarkTop(l) + 2.5);
+      const fs = Math.max(10, Math.round(this.ppm * (near ? 0.75 : 0.6)));
+      const ctx = this.ctx;
+      ctx.font = `600 ${fs}px Outfit, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = `📍 ${l.def.name}`;
+      const tw = ctx.measureText(label).width + fs;
+      ctx.fillStyle = near ? 'rgba(255,241,184,0.96)' : 'rgba(255,250,240,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(p[0] - tw / 2, p[1] - fs * 0.75, tw, fs * 1.5, fs * 0.75);
+      ctx.fill();
+      ctx.fillStyle = '#4a2d4a';
+      ctx.fillText(label, p[0], p[1] + 1);
     }
   }
 
@@ -735,8 +1034,9 @@ export class Renderer {
     }
 
     // edge pill with the distance when the door is off screen
-    const tx = this.sx(gx);
-    const ty = this.sy(gy);
+    ctx.save();
+    this.screenT();
+    const [tx, ty] = this.P(gx, gy);
     const m = 34;
     if (tx < m || tx > W - m || ty < m + 40 || ty > H - m - 40) {
       const cx = W / 2;
@@ -769,6 +1069,7 @@ export class Renderer {
       ctx.arc(tx, ty - ppm * 2.4, Math.max(4, ppm * 0.35), 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   private drawJoystick(j: Joystick) {
@@ -1249,10 +1550,11 @@ export class Renderer {
   // ----------------------------------------------------------- lighting
   private drawLighting(map: GameMap, r: Rider, v: View, light: Light, time: number, headlight: number, traffic: Traffic | null) {
     const { lctx, ppm, W, H, ctx } = this;
-    lctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.screenT(lctx);
     lctx.globalCompositeOperation = 'source-over';
     lctx.fillStyle = css(mix([255, 255, 255], light.tint, light.amount));
     lctx.fillRect(0, 0, W, H);
+    this.groundT(lctx);
 
     const n = light.night;
     if (n > 0.05) {
@@ -1314,7 +1616,7 @@ export class Renderer {
     ctx.restore();
 
     ctx.fillStyle = n > 0.05 ? `rgba(255,236,190,${0.4 + 0.5 * n})` : 'rgba(70,60,80,0.8)';
-    for (const l of map.lamps) {
+    if (!this.iso) for (const l of map.lamps) {
       if (!this.inView(l.x, l.y, 2, v)) continue;
       ctx.beginPath();
       ctx.arc(this.sx(l.x), this.sy(l.y), Math.max(1.5, ppm * (n > 0.05 ? 0.35 : 0.22)), 0, Math.PI * 2);
@@ -2536,8 +2838,9 @@ export class Renderer {
 
   private bubble(x: number, y: number, text: string) {
     const { ctx, ppm } = this;
-    const px = this.sx(x);
-    const py = this.sy(y) - ppm * 1.2;
+    ctx.save();
+    this.screenT();
+    const [px, py] = this.P(x, y, 2.4);
     const r = Math.max(8, ppm * 0.45);
     ctx.fillStyle = 'rgba(255,250,240,0.95)';
     ctx.beginPath();
@@ -2548,6 +2851,7 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, px, py + 1);
+    ctx.restore();
   }
 
   private drawWalkers(c: Critters, time: number, v: View) {
@@ -2768,8 +3072,8 @@ export class Renderer {
       }
       const k = f.t / dur;
       const pop = f.t < 0.15 ? 0.6 + (f.t / 0.15) * 0.6 : 1.2 - Math.min(0.2, (f.t - 0.15) * 1.5);
-      const x = this.sx(f.x);
-      const y = this.sy(f.y) - k * 50 - 20;
+      const [x, y0] = this.P(f.x, f.y, this.iso ? 2 : 0);
+      const y = y0 - k * 50 - 20;
       ctx.save();
       ctx.globalAlpha = Math.min(1, (1 - k) * 2.5);
       ctx.translate(x, y);
@@ -2800,4 +3104,14 @@ export class Renderer {
       ctx.restore();
     }
   }
+}
+
+function insidePoly(p: [number, number], poly: [number, number][]) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }

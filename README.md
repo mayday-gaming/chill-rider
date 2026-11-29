@@ -40,6 +40,9 @@ generative lo-fi radio plays.
 - **Delivery snapshots** — every drop pops up a polaroid of your courier in a pose that fits how it went (wave,
   wheelie, bunny hop, no hands, handing over the parcel, sprinting, or worn out when late), with what you delivered,
   to whom, and the receipt of what it paid. The last 24 are kept in the logbook's journal (tap your portrait or press L).
+- **Isometric view** — a Project Zomboid-style camera: houses, shops, trees, cars, buses, people and the sights stand up
+  as 3D volumes, sorted back to front, and anything in front of you fades so you never lose the rider. Press **V** (or
+  the 🧊 button) to switch back to the classic top-down view.
 - **London** — three neighbourhoods on bigger maps: *Westminster* (Big Ben with a working clock, Parliament,
   the Abbey, Trafalgar Square, the London Eye), *South Bank* (St Paul's, Tate Modern, the Globe, the Shard) and
   *Tower & the City* (Tower Bridge, the Tower of London, the Gherkin, HMS Belfast). The Thames with embankments and
